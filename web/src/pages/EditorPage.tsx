@@ -1178,7 +1178,7 @@ function EditorForm({ initial, editing }: { initial: Source; editing: boolean })
               ))}
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Field label="发送时机" hint="batch 30s 合并；digest 每日汇总">
+              <Field label="发送时机" hint="内容逐条推送，点击进原文；batch/digest 只是延后发送">
                 <Select
                   value={draft.policy.notify.timing}
                   onChange={(e) => patch((d) => void (d.policy.notify.timing = e.target.value))}
@@ -1188,7 +1188,7 @@ function EditorForm({ initial, editing }: { initial: Source; editing: boolean })
                   <option value="digest">每日汇总</option>
                 </Select>
               </Field>
-              <Field label="内容详略">
+              <Field label="内容详略" hint="无论哪档都会带可点击原文链接">
                 <Select
                   value={draft.policy.notify.detail}
                   onChange={(e) => patch((d) => void (d.policy.notify.detail = e.target.value))}

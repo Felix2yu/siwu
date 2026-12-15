@@ -94,6 +94,7 @@ func insertEntry(t *testing.T, st *store.Store, srcID int64, title string) model
 	t.Helper()
 	e := model.Entry{
 		SourceID: srcID, EntryKey: "k-" + title, GUID: "g-" + title, Title: title,
+		Link:    "https://example.com/p/" + title,
 		Summary: "摘要", PublishedAt: time.Now().Unix(), FirstSeenAt: time.Now().Unix(),
 		UpdatedAt: time.Now().Unix(), ContentHash: "h",
 	}
@@ -120,8 +121,11 @@ func TestImmediateNewEntryAndMarkNotified(t *testing.T) {
 		t.Fatalf("应发送 1 次，实际 %d", fs.count())
 	}
 	got := fs.last()
-	if !strings.Contains(got.Title, "1 条新内容") {
-		t.Errorf("标题未包含条数: %q", got.Title)
+	if !strings.Contains(got.Title, "新公告") {
+		t.Errorf("标题应含条目名: %q", got.Title)
+	}
+	if !strings.Contains(got.Body, e.Link) || !strings.Contains(got.Body, "<a href=") {
+		t.Errorf("正文应含可点击原文链接: %q", got.Body)
 	}
 	if got.Type != apprise.NotifyInfo {
 		t.Errorf("新增内容应为 info，得到 %v", got.Type)
@@ -129,6 +133,38 @@ func TestImmediateNewEntryAndMarkNotified(t *testing.T) {
 	entries, _ := st.Entries(src.ID, 10, 0)
 	if len(entries) != 1 || entries[0].NotifiedAt == 0 {
 		t.Fatalf("发送成功后应标记 notified_at，实际 %+v", entries)
+	}
+}
+
+func TestPerEntryMessages(t *testing.T) {
+	n, st, src := newTestNotifier(t)
+	fs := &fakeSender{}
+	n.Send = fs.send
+	e1 := insertEntry(t, st, src.ID, "第一条")
+	e2 := insertEntry(t, st, src.ID, "第二条")
+
+	warns := n.Dispatch(context.Background(), Event{
+		Source: *src, Entries: []model.Entry{e1, e2}, Status: "ok",
+	})
+	if len(warns) != 0 {
+		t.Fatalf("不应有告警: %v", warns)
+	}
+	if fs.count() != 2 {
+		t.Fatalf("每条内容应单独发送，实际 %d 次", fs.count())
+	}
+	for _, s := range fs.calls {
+		if !strings.Contains(s.Body, "<a href=") {
+			t.Errorf("每条正文都应有可点击链接: %q", s.Body)
+		}
+	}
+	if !strings.Contains(fs.calls[0].Title, "第一条") || !strings.Contains(fs.calls[1].Title, "第二条") {
+		t.Errorf("标题应分别对应条目: %q / %q", fs.calls[0].Title, fs.calls[1].Title)
+	}
+	entries, _ := st.Entries(src.ID, 10, 0)
+	for _, e := range entries {
+		if e.NotifiedAt == 0 {
+			t.Errorf("条目 %q 应标记已通知", e.Title)
+		}
 	}
 }
 
@@ -223,7 +259,7 @@ func TestThrottle(t *testing.T) {
 	}
 }
 
-func TestBatchMerges(t *testing.T) {
+func TestBatchSendsPerEntryOnFlush(t *testing.T) {
 	n, st, src := newTestNotifier(t)
 	fs := &fakeSender{}
 	n.Send = fs.send
@@ -237,11 +273,11 @@ func TestBatchMerges(t *testing.T) {
 		t.Fatalf("batch 模式在窗口内不该立即发送，实际 %d", fs.count())
 	}
 	n.Flush(context.Background())
-	if fs.count() != 1 {
-		t.Fatalf("冲刷后应合并为 1 条消息，实际 %d", fs.count())
+	if fs.count() != 2 {
+		t.Fatalf("冲刷后应逐条发送 2 次，实际 %d", fs.count())
 	}
-	if !strings.Contains(fs.last().Title, "2 条新内容") {
-		t.Errorf("合并标题不正确: %q", fs.last().Title)
+	if !strings.Contains(fs.calls[0].Body, e1.Link) || !strings.Contains(fs.calls[1].Body, e2.Link) {
+		t.Errorf("每条应带各自原文链接: %q / %q", fs.calls[0].Body, fs.calls[1].Body)
 	}
 }
 
@@ -266,6 +302,9 @@ func TestDigestWaitsForSlot(t *testing.T) {
 	n.Flush(context.Background())
 	if fs.count() != 1 {
 		t.Fatalf("强制冲刷应发送 1 次，实际 %d", fs.count())
+	}
+	if !strings.Contains(fs.last().Body, e.Link) {
+		t.Errorf("正文应含原文链接: %q", fs.last().Body)
 	}
 }
 
@@ -293,12 +332,25 @@ func TestDetailLevels(t *testing.T) {
 	n, st, src := newTestNotifier(t)
 	fs := &fakeSender{}
 	n.Send = fs.send
-	e := insertEntry(t, st, src.ID, "带摘要的公告")
+	e := model.Entry{
+		SourceID: src.ID, EntryKey: "k-detail", GUID: "g-detail", Title: "公告",
+		Link:        "https://example.com/p/detail",
+		Summary:     "SUMMARY_MARKER_仅摘要档",
+		PublishedAt: time.Now().Unix(), FirstSeenAt: time.Now().Unix(),
+		UpdatedAt: time.Now().Unix(), ContentHash: "h",
+	}
+	if inserted, _, err := st.UpsertEntry(&e, "update"); err != nil || !inserted {
+		t.Fatalf("写入条目失败: %v", err)
+	}
 
+	// detail=none 仍保留可点击原文链接，但不带摘要正文
 	src.Policy.Notify.Detail = "none"
 	n.Dispatch(context.Background(), Event{Source: *src, Entries: []model.Entry{e}, Status: "ok"})
-	if strings.Contains(fs.last().Body, "摘要") {
+	if strings.Contains(fs.last().Body, "SUMMARY_MARKER_仅摘要档") {
 		t.Error("detail=none 不应包含摘要")
+	}
+	if !strings.Contains(fs.last().Body, e.Link) {
+		t.Error("detail=none 仍应含原文链接")
 	}
 
 	src.Policy.Notify.Detail = "summary"
@@ -306,7 +358,10 @@ func TestDetailLevels(t *testing.T) {
 	delete(n.lastSent, src.ID)
 	n.mu.Unlock()
 	n.Dispatch(context.Background(), Event{Source: *src, Entries: []model.Entry{e}, Status: "ok"})
-	if !strings.Contains(fs.last().Body, "摘要") {
+	if !strings.Contains(fs.last().Body, "SUMMARY_MARKER_仅摘要档") {
 		t.Error("detail=summary 应包含摘要")
+	}
+	if !strings.Contains(fs.last().Body, e.Link) {
+		t.Error("detail=summary 应含原文链接")
 	}
 }

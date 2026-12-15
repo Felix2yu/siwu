@@ -267,6 +267,7 @@ func (n *Notifier) flushAll(ctx context.Context) {
 }
 
 // deliver 真正发送一批通知。
+// 内容类（新增/变更）逐条推送，每条正文带可点击原文；故障/恢复/静默仍合并为一条。
 func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []model.Entry, kinds map[string]bool, status, lastErr, detail string) []string {
 	urls, err := n.Store.TargetURLs(src.Policy.Notify.TargetIDs, n.Box)
 	if err != nil {
@@ -276,35 +277,71 @@ func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []mode
 	if len(urls) == 0 {
 		return []string{"通知目标为空或已停用，本次未发送"}
 	}
-	nt, title := summarize(src, entries, kinds, status)
-	body := renderBody(src, entries, kinds, status, lastErr, detail)
-	if err := n.sendWithRetry(ctx, urls, title, body, nt); err != nil {
-		n.Log.Error("发送通知失败", "source", src.Slug, "err", err)
-		if n.Bus != nil {
-			n.Bus.Publish(events.Event{
-				Type: "notify.fail", SourceID: src.ID, SourceName: src.Name, Slug: src.Slug,
-				Error: err.Error(),
-			})
+
+	hasSystem := kinds[KindFailure] || kinds[KindRecover] || kinds[KindSilent]
+	hasContent := len(entries) > 0 && (kinds[KindNew] || kinds[KindChanged])
+	var warns []string
+	var lastTitle string
+
+	// 系统类事件（或兜底状态）仍是一条汇总
+	if hasSystem || !hasContent {
+		nt, title := summarize(src, entries, kinds, status)
+		body := renderBody(src, entries, kinds, status, lastErr, detail)
+		if err := n.sendWithRetry(ctx, urls, title, body, nt); err != nil {
+			warns = append(warns, n.recordFail(src, err))
+		} else {
+			lastTitle = title
+			n.markNotified(entries)
 		}
-		return []string{fmt.Sprintf("通知发送失败（已重试 %d 次）: %v", n.Retries, err)}
 	}
-	// 只标记内容类条目，故障类事件没有条目
+
+	// 内容类逐条：一条消息对应一条条目，点击进原文
+	if hasContent {
+		for _, e := range entries {
+			nt, title := summarizeEntry(src, e, kinds)
+			body := renderEntryBody(src, e, detail)
+			if err := n.sendWithRetry(ctx, urls, title, body, nt); err != nil {
+				warns = append(warns, n.recordFail(src, err))
+				continue
+			}
+			lastTitle = title
+			n.markNotified([]model.Entry{e})
+		}
+	}
+
+	if lastTitle != "" && n.Bus != nil {
+		n.Bus.Publish(events.Event{
+			Type: "notify.ok", SourceID: src.ID, SourceName: src.Name, Slug: src.Slug,
+			Message: lastTitle,
+		})
+	}
+	return warns
+}
+
+func (n *Notifier) recordFail(src model.Source, err error) string {
+	n.Log.Error("发送通知失败", "source", src.Slug, "err", err)
+	if n.Bus != nil {
+		n.Bus.Publish(events.Event{
+			Type: "notify.fail", SourceID: src.ID, SourceName: src.Name, Slug: src.Slug,
+			Error: err.Error(),
+		})
+	}
+	return fmt.Sprintf("通知发送失败（已重试 %d 次）: %v", n.Retries, err)
+}
+
+func (n *Notifier) markNotified(entries []model.Entry) {
 	ids := make([]int64, 0, len(entries))
 	for _, e := range entries {
 		if e.ID != 0 {
 			ids = append(ids, e.ID)
 		}
 	}
+	if len(ids) == 0 {
+		return
+	}
 	if err := n.Store.MarkNotified(ids, time.Now().Unix()); err != nil {
 		n.Log.Warn("标记已通知失败", "err", err)
 	}
-	if n.Bus != nil {
-		n.Bus.Publish(events.Event{
-			Type: "notify.ok", SourceID: src.ID, SourceName: src.Name, Slug: src.Slug,
-			Message: title,
-		})
-	}
-	return nil
 }
 
 func (n *Notifier) sendWithRetry(ctx context.Context, urls []string, title, body string, nt apprise.NotifyType) error {
@@ -414,6 +451,58 @@ func renderBody(src model.Source, entries []model.Entry, kinds map[string]bool, 
 	}
 	if len(entries) == 0 && status == "empty" {
 		b.WriteString("<p>本次没有抽取到条目。</p>")
+	}
+	return b.String()
+}
+
+// summarizeEntry 决定单条内容通知的标题与级别。
+func summarizeEntry(src model.Source, e model.Entry, kinds map[string]bool) (apprise.NotifyType, string) {
+	name := src.Name
+	if name == "" {
+		name = src.Slug
+	}
+	prefix := "新"
+	if kinds[KindChanged] && !kinds[KindNew] {
+		prefix = "更新"
+	}
+	title := e.Title
+	if title == "" {
+		title = e.Link
+	}
+	return apprise.NotifyInfo, fmt.Sprintf("[%s] %s · %s", prefix, name, title)
+}
+
+// renderEntryBody 单条内容正文：始终带可点击原文链接，点击即可访问内容。
+func renderEntryBody(src model.Source, e model.Entry, detail string) string {
+	var b strings.Builder
+	title := e.Title
+	if title == "" {
+		title = "查看内容"
+	}
+	if e.Link != "" {
+		b.WriteString(fmt.Sprintf("<p><a href=\"%s\">%s</a></p>",
+			html.EscapeString(e.Link), html.EscapeString(title)))
+		// 纯文本通道会剥掉 HTML，补一行裸链接保证仍可点击
+		b.WriteString("<p>" + html.EscapeString(e.Link) + "</p>")
+	} else {
+		b.WriteString("<p>" + html.EscapeString(title) + "</p>")
+	}
+	if e.PublishedAt > 0 {
+		b.WriteString("<p><small>" + time.Unix(e.PublishedAt, 0).Format("2006-01-02 15:04") + "</small></p>")
+	}
+	b.WriteString(fmt.Sprintf("<p>来源：<a href=\"%s\">%s</a></p>",
+		html.EscapeString(src.URL), html.EscapeString(src.Name)))
+	switch detail {
+	case "full":
+		if e.ContentHTML != "" {
+			b.WriteString(e.ContentHTML)
+		} else if e.Summary != "" {
+			b.WriteString("<p>" + html.EscapeString(e.Summary) + "</p>")
+		}
+	case "summary":
+		if e.Summary != "" {
+			b.WriteString("<p><small>" + html.EscapeString(e.Summary) + "</small></p>")
+		}
 	}
 	return b.String()
 }

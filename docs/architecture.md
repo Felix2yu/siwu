@@ -253,7 +253,7 @@ GET /api/preview/{sid}   ← iframe sandbox="allow-scripts"（不给 allow-same-
 
 `apprise.New()` + `AddAll(urls)` + `Send(body, WithTitle, WithNotifyType, WithInputFormat("html"))`；错误是 `errors.Join` 的 `*TargetError`，可拆到单个 URL 报给 UI。214 协议覆盖 ntfy/tgram/bark/wecom/feishu/dingtalk/json。
 
-策略：`trigger`（new/change/summary/failure/recovery）× `timing`（immediate / batch 30s / digest）× `throttle`（同源 60s）× `quiet_hours` × `detail`。每条 entry 记 `notified_at`，同条不重发；失败重试 3 次后写 run 警告，不阻塞入库与 RSS。
+策略：`trigger`（new/change/summary/failure/recovery）× `timing`（immediate / batch 30s / digest）× `throttle`（同源 60s）× `quiet_hours` × `detail`。内容类（新增/变更）**逐条推送**：一条消息对应一条条目，正文始终带可点击原文链接（HTML `<a>` + 裸 URL，兼容纯文本通道）；故障/恢复/静默仍合并为一条。batch/digest 只推迟发送时刻，冲刷后仍逐条。每条 entry 记 `notified_at`，同条不重发；失败重试 3 次后写 run 警告，不阻塞入库与 RSS。
 
 ### 5.6 调度与容错
 
