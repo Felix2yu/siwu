@@ -44,14 +44,18 @@ describe('api.req', () => {
     const calls = stubFetch(JSON.stringify({ ok: true }))
     await api.login('secret')
     expect(calls[0]?.init?.method).toBe('POST')
-    expect(calls[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json' })
+    // 统一传输层把 headers 归一为 Headers 实例（默认头与调用方头合并）。
+    const headers = new Headers(calls[0]?.init?.headers)
+    expect(headers.get('Content-Type')).toBe('application/json')
     expect(calls[0]?.init?.credentials).toBe('same-origin')
   })
 
   it('GET 请求不设 Content-Type', async () => {
     const calls = stubFetch('[]')
     await api.sources()
-    expect(calls[0]?.init?.headers).toBeUndefined()
+    // 客户端始终传 Headers 对象，但 GET 不应带 Content-Type。
+    const headers = new Headers(calls[0]?.init?.headers)
+    expect(headers.has('Content-Type')).toBe(false)
   })
 })
 

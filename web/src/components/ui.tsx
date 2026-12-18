@@ -9,12 +9,14 @@ export function Button({
   variant = 'default',
   size = 'md',
   className,
+  ref,
   ...rest
 }: {
   children: ReactNode
   variant?: 'default' | 'primary' | 'ghost' | 'danger'
   size?: 'sm' | 'md'
-} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  ref?: React.Ref<HTMLButtonElement>
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'ref'>) {
   const base =
     'inline-flex items-center gap-1.5 whitespace-nowrap rounded border transition-colors disabled:opacity-40 disabled:cursor-not-allowed'
   const sizes = size === 'sm' ? 'h-7 px-2 text-[12px]' : 'h-8 px-3'
@@ -25,7 +27,7 @@ export function Button({
     danger: 'border-danger/50 bg-danger/10 text-danger hover:bg-danger/20',
   }[variant]
   return (
-    <button className={cn(base, sizes, variants, className)} {...rest}>
+    <button ref={ref} className={cn(base, sizes, variants, className)} {...rest}>
       {children}
     </button>
   )

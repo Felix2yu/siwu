@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { api } from '../api'
+import { useConfirm } from '../lib/confirm'
 import { PageHead } from '../App'
 import {
   Badge,
@@ -139,6 +140,7 @@ function EditorForm({ initial, editing }: { initial: Source; editing: boolean })
   const { id } = useParams()
   const nav = useNavigate()
   const qc = useQueryClient()
+  const confirm = useConfirm()
 
   const [draft, setDraft] = useState<Source>(initial)
   const [headersText, setHeadersText] = useState(() => mapToLines(initial.request.headers))
@@ -1488,7 +1490,13 @@ function EditorForm({ initial, editing }: { initial: Source; editing: boolean })
             variant="danger"
             size="sm"
             onClick={async () => {
-              if (!confirm('删除这个监控源？')) return
+              const ok = await confirm({
+                title: '删除这个监控源？',
+                description: '将同时删除该源、抓取条目与运行记录，此操作不可撤销。',
+                confirmLabel: '删除',
+                danger: true,
+              })
+              if (!ok) return
               await api.deleteSource(Number(id))
               qc.invalidateQueries({ queryKey: ['sources'] })
               nav('/')

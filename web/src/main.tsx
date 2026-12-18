@@ -9,6 +9,7 @@ import EntriesPage from './pages/EntriesPage'
 import RunsPage from './pages/RunsPage'
 import TargetsPage from './pages/TargetsPage'
 import SettingsPage from './pages/SettingsPage'
+import { ConfirmProvider } from './components/ConfirmProvider'
 import { applyTheme, loadThemeMode } from './theme'
 import './index.css'
 
@@ -40,7 +41,9 @@ const router = createBrowserRouter([
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <ConfirmProvider>
+        <RouterProvider router={router} />
+      </ConfirmProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

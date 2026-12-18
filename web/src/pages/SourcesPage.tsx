@@ -6,6 +6,7 @@ import { api } from '../api'
 import { PageHead } from '../App'
 import { Badge, Button, Empty, fmtTime, relTime } from '../components/ui'
 import { useLive } from '../live'
+import { useConfirm } from '../lib/confirm'
 import { toSource, type SourceView } from '../types'
 
 const kindLabel: Record<string, string> = { html: '列表', json: '接口', page: '快照', rss: '转发' }
@@ -111,6 +112,7 @@ function Metric({ label, value, hint }: { label: string; value: number; hint?: s
 }
 
 export default function SourcesPage() {
+  const confirm = useConfirm()
   const qc = useQueryClient()
   const [notice, setNotice] = useState('')
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources })
@@ -297,8 +299,15 @@ export default function SourcesPage() {
                           size="sm"
                           variant="ghost"
                           className="text-danger"
-                          onClick={() => {
-                            if (confirm(`删除「${s.name}」及其全部条目？`)) remove.mutate(s.id)
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: `删除「${s.name}」及其全部条目？`,
+                              description:
+                                '将同时删除该监控源、抓取条目与运行记录，此操作不可撤销。',
+                              confirmLabel: '删除',
+                              danger: true,
+                            })
+                            if (ok) remove.mutate(s.id)
                           }}
                         >
                           删除

@@ -13,28 +13,42 @@ import type {
   Suggestion,
   Target,
 } from './types'
+import { ApiError as TransportApiError, createHttpClient } from './http-client'
+import type { RequestOptions, ResponseContext } from './http-client'
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-    ...init,
-  })
-  const text = await res.text()
-  let data: unknown
+// 传输层（30s 超时、调用方 AbortSignal 合并、断网/超时归一、统一读 body）来自
+// web-presets 逐字节同步的 ./http-client.ts；这里只适配思晤自有的错误 envelope
+// （{"error": "..."}）与历史返回约定（空 body -> null，非 JSON -> 原始文本）。
+const client = createHttpClient({
+  resolveErrorMessage: ({ json, status }) => {
+    if (json && typeof json === 'object' && 'error' in json) {
+      return String((json as { error: unknown }).error)
+    }
+    return `请求失败（HTTP ${status}）`
+  },
+  // 思晤旧实现对空响应体返回 null（而非 undefined），保持调用方契约不变。
+  normalize: normalizeData,
+})
+
+function normalizeData<T>(ctx: ResponseContext): T {
+  if (ctx.text === '') return null as T
+  return (ctx.jsonOk ? ctx.json : ctx.text) as T
+}
+
+async function req<T>(path: string, init?: RequestOptions): Promise<T> {
+  const headers = new Headers(init?.headers)
+  // 与旧实现一致：仅在有请求体且未显式指定 Content-Type 时补 JSON 头。
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
   try {
-    data = text ? JSON.parse(text) : null
-  } catch {
-    data = text
+    return await client.request<T>(path, { ...init, headers })
+  } catch (err) {
+    // 页面与既有测试按普通 Error + message 消费（不依赖 ApiError 子类），在此归一；
+    // cause 保留传输层 ApiError（含 status/code/body），既满足 preserve-caught-error 也便于排查。
+    if (err instanceof TransportApiError) throw new Error(err.message, { cause: err })
+    throw err
   }
-  if (!res.ok) {
-    const msg =
-      data && typeof data === 'object' && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : `请求失败（HTTP ${res.status}）`
-    throw new Error(msg)
-  }
-  return data as T
 }
 
 export const api = {
@@ -111,11 +125,14 @@ export const api = {
     }>('/api/probe/fetch', {
       method: 'POST',
       body: JSON.stringify(body),
+      // 探针可能驱动浏览器、按 timeout_sec 长时间抓取，服务端已有界；不套统一 30s。
+      timeoutMs: 0,
     }),
   probeArticle: (sid: string, article: Source['article']) =>
     req<ArticlePreview>('/api/probe/article', {
       method: 'POST',
       body: JSON.stringify({ sid, article }),
+      timeoutMs: 0,
     }),
   probeExtract: (sid: string, extract: Source['extract'], rules: Source['rules']) =>
     req<{ items: RawItem[] | null; matched: number; warnings: string[] | null }>(
@@ -123,17 +140,20 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify({ sid, extract, rules }),
+        timeoutMs: 0,
       },
     ),
   probeSuggest: (sid: string, xpath: string, item = '') =>
     req<Suggestion>('/api/probe/suggest', {
       method: 'POST',
       body: JSON.stringify({ sid, xpath, item }),
+      timeoutMs: 0,
     }),
   probeCount: (sid: string, selector: string) =>
     req<{ count: number; samples: string[] | null }>('/api/probe/count', {
       method: 'POST',
       body: JSON.stringify({ sid, selector }),
+      timeoutMs: 0,
     }),
 
   targets: () => req<Target[]>('/api/targets'),

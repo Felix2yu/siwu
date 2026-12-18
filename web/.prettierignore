@@ -2,3 +2,5 @@ dist
 node_modules
 pnpm-lock.yaml
 coverage
+# web-presets 逐字节同步的只读副本（scripts/sync-web-preset.py），风格以标准仓为准，不随本仓 prettier 配置改写
+src/http-client.ts
