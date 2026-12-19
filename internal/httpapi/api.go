@@ -50,7 +50,7 @@ func (s *Server) view(src model.Source) sourceView {
 func (s *Server) listSources(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Store.ListSources()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	out := make([]sourceView, 0, len(list))
@@ -142,7 +142,7 @@ func (s *Server) deleteSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.DeleteSource(id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -238,7 +238,7 @@ func (s *Server) listEntries(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := s.Store.Entries(id, limit, offset)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	total, _ := s.Store.CountEntries(id)
@@ -252,7 +252,7 @@ func (s *Server) deleteEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.DeleteEntry(id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -271,7 +271,7 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	runs, err := s.Store.ListRuns(sourceID, limit)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, runs)
@@ -325,7 +325,7 @@ func (s *Server) probeFetch(w http.ResponseWriter, r *http.Request) {
 	src := model.Source{URL: body.URL, Engine: engine, Kind: kind, Request: req}
 	sess, err := s.Probe.Fetch(ctx, src)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		s.badGateway(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -427,7 +427,7 @@ func (s *Server) probeSuggest(w http.ResponseWriter, r *http.Request) {
 func (s *Server) listTargets(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Store.ListTargets(s.Box)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -446,7 +446,7 @@ func (s *Server) createTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	t.Kind = schemeOf(t.URL)
 	if err := s.Store.SaveTarget(&t, s.Box); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	t.URL = ""
@@ -485,7 +485,7 @@ func (s *Server) updateTarget(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.SaveTarget(&t, s.Box); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -498,7 +498,7 @@ func (s *Server) deleteTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.DeleteTarget(id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -520,7 +520,7 @@ func (s *Server) testTargets(w http.ResponseWriter, r *http.Request) {
 	if len(body.IDs) > 0 {
 		got, err := s.Store.TargetURLs(body.IDs, s.Box)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			s.internalErr(w, err)
 			return
 		}
 		urls = append(urls, got...)
@@ -532,7 +532,7 @@ func (s *Server) testTargets(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	if err := s.Notifier.Send(ctx, urls, "司寤测试通知", "<p>如果你收到这条消息，说明通知通道已打通。</p>", apprise.NotifyInfo); err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		s.badGateway(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "sent": len(urls)})
@@ -547,7 +547,7 @@ func (s *Server) schemas(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	st, err := s.Store.GetStats(time.Now().Unix())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
@@ -571,7 +571,7 @@ type systemInfo struct {
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	st, err := s.Store.GetSettings()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -596,7 +596,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	v := model.Settings{Defaults: body.Defaults}
 	v.Normalize()
 	if err := s.Store.SaveSettings(v); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"defaults": v.Defaults})
@@ -662,7 +662,7 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 func (s *Server) exportOPML(w http.ResponseWriter, r *http.Request) {
 	list, err := s.Store.ListSources()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	type outline struct {
@@ -705,7 +705,7 @@ func (s *Server) exportOPML(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := xml.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		s.internalErr(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-opml; charset=utf-8")

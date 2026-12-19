@@ -63,6 +63,8 @@ func (s *Server) Handler() http.Handler {
 	s.csrf = http.NewCrossOriginProtection()
 
 	mux := http.NewServeMux()
+	// /healthz 是跨仓库统一探活入口（见 .github/docs/api-contract.md），/api/healthz 保留为别名。
+	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/healthz", s.health)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
@@ -116,7 +118,8 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/api/healthz",
+		case r.URL.Path == "/healthz",
+			r.URL.Path == "/api/healthz",
 			r.URL.Path == "/api/login",
 			strings.HasPrefix(r.URL.Path, "/f/"),
 			strings.HasPrefix(r.URL.Path, "/picker.js"),
@@ -135,6 +138,27 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": s.Version})
+}
+
+// internalErr 记录内部错误原文，对外只回通用文案，避免把数据库 / 上游细节带给前端。
+func (s *Server) internalErr(w http.ResponseWriter, err error) {
+	if s.Log != nil {
+		s.Log.Error("请求处理失败", "error", err)
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "服务器内部错误，请稍后重试"})
+}
+
+func (s *Server) badGateway(w http.ResponseWriter, err error) {
+	if s.Log != nil {
+		s.Log.Error("上游请求失败", "error", err)
+	}
+	writeJSON(w, http.StatusBadGateway, map[string]string{"error": "上游服务暂不可用，请稍后重试"})
+}
+
+// internalErrorText 是纯文本响应路径（订阅输出 / JSON 编码失败）的通用 500。
+func internalErrorText(w http.ResponseWriter, err error) {
+	slog.Error("请求处理失败", "error", err)
+	http.Error(w, "服务器内部错误，请稍后重试", http.StatusInternalServerError)
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +265,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 	}
 	entries, err := s.Store.Entries(src.ID, src.Policy.MaxItems, 0)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalErrorText(w, err)
 		return
 	}
 	feedURL := fmt.Sprintf("%s/f/%s.%s", strings.TrimRight(s.BaseURL, "/"), slug, ext)
@@ -250,7 +274,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := feedgen.Build(src, entries, format, feedURL)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalErrorText(w, err)
 		return
 	}
 	etag := feedgen.ETag(body)
@@ -300,7 +324,7 @@ func decodeJSON(r *http.Request, dst any) error {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	b, err := json.Marshal(v)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		internalErrorText(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
