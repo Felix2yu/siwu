@@ -80,7 +80,7 @@ func (s *Server) createSource(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := s.normalizeAndValidate(&src); err != nil {
+	if err := NormalizeSource(&src); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -113,7 +113,7 @@ func (s *Server) updateSource(w http.ResponseWriter, r *http.Request) {
 	if src.Slug == "" {
 		src.Slug = old.Slug
 	}
-	if err := s.normalizeAndValidate(&src); err != nil {
+	if err := NormalizeSource(&src); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -186,7 +186,7 @@ func (s *Server) tryDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src.ID = 0
-	if err := s.normalizeAndValidate(&src); err != nil {
+	if err := NormalizeSource(&src); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -732,7 +732,8 @@ func (s *Server) transforms(w http.ResponseWriter, r *http.Request) {
 
 // ---------------------------------------------------------------- validation
 
-func (s *Server) normalizeAndValidate(src *model.Source) error {
+// NormalizeSource 补齐默认值并校验源配置；REST 与 MCP 共用同一套规则。
+func NormalizeSource(src *model.Source) error {
 	src.Name = strings.TrimSpace(src.Name)
 	src.URL = strings.TrimSpace(src.URL)
 	if src.Name == "" {

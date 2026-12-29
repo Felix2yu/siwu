@@ -52,6 +52,7 @@ docker compose up -d
 | `SIWU_CHROME_PATH` | 空 | 本机 Chrome/Chromium 路径，不配则自动查找 |
 | `SIWU_WORKERS` | `4` | 并发抓取数 |
 | `SIWU_ALLOW_PRIVATE` | `false` | 允许抓取内网/回环地址（默认拒绝，防 SSRF） |
+| `SIWU_MCP_TOKEN` | 空 | 非空则 `/mcp` 需 Bearer / `?token=` 令牌；留空时沿用站点登录态（未设 `SIWU_PASSWORD` 则开放） |
 | `SIWU_DEBUG` | `false` | 调试日志 |
 
 订阅端点：`/f/<slug>.xml`（RSS）、`.atom`、`.json`（JSON Feed 1.1）。配了 `SIWU_FEED_TOKEN` 时需追加 `?k=<token>`，界面里的订阅地址会自动带上。
@@ -95,6 +96,30 @@ docker compose up -d
 **这类站点别用接口型**：它的 `client.maitix.com/api/pro/projects` 需要页面运行时算出的
 `bx-ua` / `bx-umidtoken` / `hecate` 等反爬头，直接请求只返回 1 条（实际 10 条），
 看似「跑通了」其实数据是残缺的。渲染页面再抽 DOM 才是完整数据。
+
+## MCP 接入
+
+服务在 `/mcp` 暴露 Streamable HTTP（无状态 + 纯 JSON）的 MCP 服务，工具直接复用 monitor / probe / pipeline / scheduler 领域层：
+
+- **工具**：`sources_list`、`source_get`、`source_create`、`source_update`、`source_delete`（需 `confirm=true`，否则只返回 `dryRun` 预览）、`source_run`、`source_entries`、`probe_fetch`、`probe_extract`、`probe_suggest`、`try_draft`、`runs_list`、`stats_get`、`opml_export`
+- **资源**：`siwu://schemas`（通知协议）、`siwu://transforms`（清洗算子）、模板 `siwu://source/{id}/latest`（最新条目摘要）
+- **提示词**：`build_source_from_url`、`debug_empty_source`、`digest_unread`
+
+典型流程：`probe_fetch` 试抓 → `probe_suggest` / `probe_extract` 选条目与字段 → `try_draft` 试跑确认命中数 → `source_create` 保存。`try_draft` 永远不写库。
+
+MCP 客户端配置示例（`SIWU_MCP_TOKEN` 非空时用 Authorization 头）：
+
+```json
+{
+  "mcpServers": {
+    "siwu": {
+      "type": "http",
+      "url": "http://localhost:8788/mcp",
+      "headers": { "Authorization": "Bearer <SIWU_MCP_TOKEN>" }
+    }
+  }
+}
+```
 
 ## 部署
 

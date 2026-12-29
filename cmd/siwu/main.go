@@ -18,6 +18,7 @@ import (
 	"github.com/Felix2yu/siwu/internal/events"
 	"github.com/Felix2yu/siwu/internal/fetch"
 	"github.com/Felix2yu/siwu/internal/httpapi"
+	siwumcp "github.com/Felix2yu/siwu/internal/mcp"
 	"github.com/Felix2yu/siwu/internal/notify"
 	"github.com/Felix2yu/siwu/internal/pipeline"
 	"github.com/Felix2yu/siwu/internal/probe"
@@ -134,6 +135,11 @@ func run() error {
 	} else {
 		log.Warn("前端产物缺失，只提供 API（先跑 ./scripts/build.sh）")
 	}
+	srv.MCPToken = os.Getenv("SIWU_MCP_TOKEN")
+	srv.MCPHandler = siwumcp.HTTPHandler(&siwumcp.Deps{
+		Store: st, Probe: pr, Pipeline: deps, Scheduler: sched,
+		BaseURL: *baseURL, FeedToken: os.Getenv("SIWU_FEED_TOKEN"),
+	})
 
 	httpSrv := &http.Server{
 		Addr:              *addr,

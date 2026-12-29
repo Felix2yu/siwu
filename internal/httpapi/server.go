@@ -50,6 +50,11 @@ type Server struct {
 	BrowserWS    string
 	ChromePath   string
 
+	// MCPHandler 非空时把 /mcp 挂到同一服务上（由 main 注入 internal/mcp 处理器）。
+	MCPHandler http.Handler
+	// MCPToken 非空时 /mcp 要求 Bearer 或 ?token= 令牌；未配置时退回站点登录态。
+	MCPToken string
+
 	sessionToken string
 	csrf         *http.CrossOriginProtection
 }
@@ -63,6 +68,11 @@ func (s *Server) Handler() http.Handler {
 	s.csrf = http.NewCrossOriginProtection()
 
 	mux := http.NewServeMux()
+	if s.MCPHandler != nil {
+		for _, method := range []string{"GET", "POST", "DELETE"} {
+			mux.Handle(method+" /mcp", s.mcpAuth(s.MCPHandler))
+		}
+	}
 	// /healthz 是跨仓库统一探活入口（见 .github/docs/api-contract.md），/api/healthz 保留为别名。
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/healthz", s.health)
@@ -123,6 +133,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 			r.URL.Path == "/api/login",
 			strings.HasPrefix(r.URL.Path, "/f/"),
 			strings.HasPrefix(r.URL.Path, "/picker.js"),
+			r.URL.Path == "/mcp",
 			r.URL.Path == "/api/me":
 			next.ServeHTTP(w, r)
 			return
@@ -131,6 +142,36 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 		if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionToken)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要登录"})
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// mcpAuth 为 /mcp 提供独立鉴权：配置了 MCP 令牌时校验 Bearer / query 令牌，
+// 否则沿用站点登录 cookie；两者都未启用时与 REST 一样开放。
+func (s *Server) mcpAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.MCPToken != "" {
+			tok := ""
+			if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+				tok = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+			}
+			if tok == "" {
+				tok = r.URL.Query().Get("token")
+			}
+			if subtle.ConstantTimeCompare([]byte(tok), []byte(s.MCPToken)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要有效的 MCP 令牌"})
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if s.Password != "" {
+			c, err := r.Cookie("siwu_session")
+			if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.sessionToken)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "需要登录"})
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
