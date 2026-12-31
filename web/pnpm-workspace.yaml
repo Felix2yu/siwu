@@ -2,6 +2,11 @@ minimumReleaseAgeExclude:
   - lucide-react@1.61.0
   - vite@8.3.5
 
-# 修复 Dependabot 告警：cross-spawn <7.1.1（critical/high，经 eslint 引入）
+# 修复 Dependabot 告警：
+# - cross-spawn <7.1.1（critical/high，经 eslint 引入）
+# - minimatch <11.0.25（medium，经 eslint 引入）
 overrides:
   cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
+  minimatch@>=7.0.0 <11.0.25: ^11.0.25
+  semver@>=6.0.0 <6.3.2: ^6.3.2
+  semver@>=7.0.0 <7.8.6: ^7.8.6
