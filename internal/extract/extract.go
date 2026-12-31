@@ -8,11 +8,40 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Felix2yu/siwu/internal/model"
 	"github.com/Felix2yu/siwu/internal/transform"
 	"golang.org/x/net/html"
 )
+
+type regexpResult struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var (
+	ignoreRegexMu    sync.RWMutex
+	ignoreRegexCache = make(map[string]regexpResult)
+)
+
+// compileCached 缓存 IgnoreRegex 的编译结果，避免每次快照重新编译同一模式。
+func compileCached(pattern string) (*regexp.Regexp, error) {
+	ignoreRegexMu.RLock()
+	if r, ok := ignoreRegexCache[pattern]; ok {
+		ignoreRegexMu.RUnlock()
+		return r.re, r.err
+	}
+	ignoreRegexMu.RUnlock()
+	re, err := regexp.Compile(pattern)
+	ignoreRegexMu.Lock()
+	if len(ignoreRegexCache) >= 256 {
+		clear(ignoreRegexCache)
+	}
+	ignoreRegexCache[pattern] = regexpResult{re: re, err: err}
+	ignoreRegexMu.Unlock()
+	return re, err
+}
 
 // RawItem 是从文档里抽出的一条原始条目（字段尚未清洗）。
 type RawItem struct {
@@ -360,13 +389,13 @@ func Snapshot(raw []byte, baseURL string, spec model.Extract) (text string, regi
 			}
 		}
 	}
-	var parts []string
+	parts := make([]string, 0, len(roots))
 	for _, root := range roots {
 		parts = append(parts, BlockText(root))
 	}
 	text = strings.Join(parts, "\n")
 	for _, pat := range spec.IgnoreRegex {
-		re, err := regexp.Compile(pat)
+		re, err := compileCached(pat)
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("忽略正则非法 %q", pat))
 			continue

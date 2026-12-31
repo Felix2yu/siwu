@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Felix2yu/siwu/internal/model"
@@ -20,8 +21,64 @@ var Ops = []string{
 	"truncate", "replace_literal",
 }
 
-// Compile 校验并编译一条规则，返回变换函数。
+// wsRunRE 折叠连续空白，包级编译一次复用。
+var wsRunRE = regexp.MustCompile(`\s+`)
+
+// defaultDateLayouts date_parse 的缺省布局集合（包级避免每次调用重新分配切片）。
+var defaultDateLayouts = []string{"2006-01-02", "2006/01/02", "2006-01-02 15:04", "01-02", "2006年01月02日"}
+
+// compileKey 规则内容的可比较指纹：同内容的规则只编译一次变换函数，
+// 避免每条目每字段每规则都重新 regexp.Compile / 构造闭包。
+type compileKey struct {
+	op, pattern, flags, value, replace, tz, layouts string
+	n                                               int
+}
+
+type compiledRule struct {
+	fn  func(string) string
+	err error
+}
+
+var (
+	compileCacheMu sync.RWMutex
+	compileCache   = make(map[compileKey]compiledRule)
+)
+
+const compileCacheLimit = 512
+
+func cacheKey(r model.Rule) compileKey {
+	k := compileKey{
+		op: strings.TrimSpace(r.Op), pattern: r.Pattern, flags: r.Flags,
+		value: r.Value, replace: r.Replace, tz: r.TZ, n: r.N,
+	}
+	if len(r.Layouts) > 0 {
+		k.layouts = strings.Join(r.Layouts, "\x00")
+	}
+	return k
+}
+
+// Compile 校验并编译一条规则，返回变换函数。相同内容的规则走缓存，只编译一次。
 func Compile(r model.Rule) (func(string) string, error) {
+	key := cacheKey(r)
+	compileCacheMu.RLock()
+	if c, ok := compileCache[key]; ok {
+		compileCacheMu.RUnlock()
+		return c.fn, c.err
+	}
+	compileCacheMu.RUnlock()
+
+	fn, err := compileRule(r)
+	compileCacheMu.Lock()
+	if len(compileCache) >= compileCacheLimit {
+		clear(compileCache)
+	}
+	compileCache[key] = compiledRule{fn: fn, err: err}
+	compileCacheMu.Unlock()
+	return fn, err
+}
+
+// compileRule 真正编译一条规则（未命中缓存时调用）。
+func compileRule(r model.Rule) (func(string) string, error) {
 	op := strings.TrimSpace(r.Op)
 	if op == "" {
 		return nil, fmt.Errorf("规则 %q 缺少 op", r.ID)
@@ -30,8 +87,7 @@ func Compile(r model.Rule) (func(string) string, error) {
 	case "trim":
 		return strings.TrimSpace, nil
 	case "collapse_ws":
-		re := regexp.MustCompile(`\s+`)
-		return func(s string) string { return strings.TrimSpace(re.ReplaceAllString(s, " ")) }, nil
+		return func(s string) string { return strings.TrimSpace(wsRunRE.ReplaceAllString(s, " ")) }, nil
 	case "lower":
 		return strings.ToLower, nil
 	case "upper":
@@ -80,7 +136,7 @@ func Compile(r model.Rule) (func(string) string, error) {
 	case "date_parse":
 		layouts := r.Layouts
 		if len(layouts) == 0 {
-			layouts = []string{"2006-01-02", "2006/01/02", "2006-01-02 15:04", "01-02", "2006年01月02日"}
+			layouts = defaultDateLayouts
 		}
 		loc := time.Local
 		if r.TZ != "" {
@@ -96,31 +152,38 @@ func Compile(r model.Rule) (func(string) string, error) {
 	}
 }
 
-// RemoveTags 去标签并折叠空白。
+// RemoveTags 去标签并折叠空白：用 tokenizer 流式扫描，不再构造整棵 DOM 树。
 func RemoveTags(s string) string {
 	if !strings.Contains(s, "<") {
 		return s
 	}
-	doc, err := xhtml.Parse(strings.NewReader(s))
-	if err != nil {
-		return s
-	}
+	z := xhtml.NewTokenizer(strings.NewReader(s))
 	var b strings.Builder
-	var walk func(*xhtml.Node)
-	walk = func(n *xhtml.Node) {
-		if n.Type == xhtml.ElementNode && (n.Data == "script" || n.Data == "style") {
-			return
+	skip := 0
+	for {
+		tt := z.Next()
+		if tt == xhtml.ErrorToken {
+			break
 		}
-		if n.Type == xhtml.TextNode {
-			b.WriteString(n.Data)
-			b.WriteString(" ")
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+		switch tt {
+		case xhtml.StartTagToken:
+			name, _ := z.TagName()
+			if string(name) == "script" || string(name) == "style" {
+				skip++
+			}
+		case xhtml.EndTagToken:
+			name, _ := z.TagName()
+			if (string(name) == "script" || string(name) == "style") && skip > 0 {
+				skip--
+			}
+		case xhtml.TextToken:
+			if skip == 0 {
+				b.Write(z.Text())
+				b.WriteByte(' ')
+			}
 		}
 	}
-	walk(doc)
-	return strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(b.String(), " "))
+	return strings.TrimSpace(wsRunRE.ReplaceAllString(b.String(), " "))
 }
 
 // Apply 按顺序执行规则，只作用于 target 命中的字段（target 为空表示全部）。

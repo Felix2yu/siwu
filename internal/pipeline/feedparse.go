@@ -5,13 +5,39 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Felix2yu/siwu/internal/extract"
 )
 
+type regexpResult struct {
+	re  *regexp.Regexp
+	err error
+}
+
+var (
+	regexpCacheMu sync.RWMutex
+	regexpCache   = make(map[string]regexpResult)
+)
+
+// compile 缓存编译结果：过滤规则的 include/exclude 模式按条目重复使用，
+// 不应每条目每条规则重新 regexp.Compile。前缀 regexpCache 与 extract 包区分。
 func compile(pattern string) (*regexp.Regexp, error) {
-	return regexp.Compile(pattern)
+	regexpCacheMu.RLock()
+	if r, ok := regexpCache[pattern]; ok {
+		regexpCacheMu.RUnlock()
+		return r.re, r.err
+	}
+	regexpCacheMu.RUnlock()
+	re, err := regexp.Compile(pattern)
+	regexpCacheMu.Lock()
+	if len(regexpCache) >= 256 {
+		clear(regexpCache)
+	}
+	regexpCache[pattern] = regexpResult{re: re, err: err}
+	regexpCacheMu.Unlock()
+	return re, err
 }
 
 type rssDoc struct {
