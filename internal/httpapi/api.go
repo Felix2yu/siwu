@@ -277,6 +277,26 @@ func (s *Server) listRuns(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, runs)
 }
 
+// listNotifications 通知投递记录：?source_id= 可选过滤单源，?limit= 默认 50、上限 200。
+func (s *Server) listNotifications(w http.ResponseWriter, r *http.Request) {
+	var sourceID int64
+	if v := r.URL.Query().Get("source_id"); v != "" {
+		sourceID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	rows, err := s.Store.ListNotifyDeliveries(sourceID, limit)
+	if err != nil {
+		s.internalErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rows)
+}
+
 // ---------------------------------------------------------------- probe
 
 func (s *Server) probeFetch(w http.ResponseWriter, r *http.Request) {

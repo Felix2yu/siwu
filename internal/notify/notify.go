@@ -282,6 +282,9 @@ func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []mode
 	hasContent := len(entries) > 0 && (kinds[KindNew] || kinds[KindChanged])
 	var warns []string
 	var lastTitle string
+	targetIDs := joinInt64s(src.Policy.Notify.TargetIDs)
+	primary := primaryKind(kinds, hasSystem)
+	contentKind := primaryKind(kinds, false)
 
 	// 系统类事件（或兜底状态）仍是一条汇总
 	if hasSystem || !hasContent {
@@ -289,9 +292,11 @@ func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []mode
 		body := renderBody(src, entries, kinds, status, lastErr, detail)
 		if err := n.sendWithRetry(ctx, urls, title, body, nt); err != nil {
 			warns = append(warns, n.recordFail(src, err))
+			n.recordDelivery(src, targetIDs, 0, primary, "error", title, err)
 		} else {
 			lastTitle = title
 			n.markNotified(entries)
+			n.recordDelivery(src, targetIDs, 0, primary, "ok", title, nil)
 		}
 	}
 
@@ -302,10 +307,12 @@ func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []mode
 			body := renderEntryBody(src, e, detail)
 			if err := n.sendWithRetry(ctx, urls, title, body, nt); err != nil {
 				warns = append(warns, n.recordFail(src, err))
+				n.recordDelivery(src, targetIDs, e.ID, contentKind, "error", title, err)
 				continue
 			}
 			lastTitle = title
 			n.markNotified([]model.Entry{e})
+			n.recordDelivery(src, targetIDs, e.ID, contentKind, "ok", title, nil)
 		}
 	}
 
@@ -316,6 +323,54 @@ func (n *Notifier) deliver(ctx context.Context, src model.Source, entries []mode
 		})
 	}
 	return warns
+}
+
+// recordDelivery 把一次实际发送写入投递记录；记录失败只告警，不影响通知主流程。
+func (n *Notifier) recordDelivery(src model.Source, targetIDs string, entryID int64, kind, status, title string, sendErr error) {
+	errMsg := ""
+	if sendErr != nil {
+		errMsg = sendErr.Error()
+	}
+	if err := n.Store.RecordNotifyDelivery(store.NotifyDelivery{
+		SourceID:  src.ID,
+		TargetIDs: targetIDs,
+		EntryID:   entryID,
+		Kind:      kind,
+		Status:    status,
+		Title:     title,
+		Error:     errMsg,
+	}); err != nil {
+		n.Log.Warn("写入投递记录失败", "source", src.Slug, "err", err)
+	}
+}
+
+// primaryKind 取本次触发的主类别：系统类优先于内容类，与 summarize 的措辞一致。
+func primaryKind(kinds map[string]bool, hasSystem bool) string {
+	if hasSystem {
+		for _, k := range []string{KindFailure, KindRecover, KindSilent} {
+			if kinds[k] {
+				return k
+			}
+		}
+	}
+	for _, k := range []string{KindNew, KindChanged} {
+		if kinds[k] {
+			return k
+		}
+	}
+	return ""
+}
+
+// joinInt64s 把目标 ID 列表拼成逗号串；空列表返回空串（表示「全部目标」）。
+func joinInt64s(ids []int64) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, strconv.FormatInt(id, 10))
+	}
+	return strings.Join(parts, ",")
 }
 
 func (n *Notifier) recordFail(src model.Source, err error) string {

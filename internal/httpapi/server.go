@@ -90,6 +90,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/try", s.tryDraft)
 	mux.HandleFunc("DELETE /api/entries/{id}", s.deleteEntry)
 	mux.HandleFunc("GET /api/runs", s.listRuns)
+	mux.HandleFunc("GET /api/notifications", s.listNotifications)
 	mux.HandleFunc("GET /api/stats", s.stats)
 	mux.HandleFunc("GET /api/events", s.sse)
 	mux.HandleFunc("GET /api/export/opml", s.exportOPML)
