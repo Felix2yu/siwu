@@ -7,7 +7,7 @@
 - `cmd/siwu/`：唯一 main 包；`version.go` 的 `version` 由 CI 用 `-X` 注入，必须保持被引用
 - `internal/*`：业务包，禁止跨包反向依赖（`pipeline` 依赖能力包，能力包不依赖 `pipeline`）
 - `internal/web/`：`//go:embed all:dist` 的占位与读取；`dist/` 只提交 `.gitkeep`
-- `web/`：React 前端工程，三件套（`.nvmrc` 在仓库根、`packageManager`、`pnpm-lock.yaml`）
+- `web/`：Svelte 前端工程，三件套（`.nvmrc` 在仓库根、`packageManager`、`pnpm-lock.yaml`）
 - `scripts/build.sh`：唯一构建实现；`--stage-only` 供 CI 复用，不要另写一份拷贝逻辑
 
 ## 命令
@@ -23,7 +23,7 @@ make dev / build / test / lint / fmt / docker / clean / smoke
 - Go 1.27+，`CGO_ENABLED=0`（SQLite 用 `modernc.org/sqlite`，不要引入 cgo 依赖）
 - 新标准库优先：`http.ServeMux` 方法路由、`http.CrossOriginProtection`、`encoding/json/v2`、
   `os.Root`、`crypto/rand.Text`、`testing/synctest`
-- 前端：React 19 + Vite 8（Rolldown）+ Tailwind 4（CSS-first `@theme`）+ React Compiler
+- 前端：Svelte 5（SvelteKit 3 + adapter-static，纯 SPA，产物 `//go:embed` 到 `web/dist`）+ Vite 8（Rolldown）+ Tailwind 4（CSS-first `@theme`）；全局 runes 模式（vite.config 里 `compilerOptions.runes`）
 - TypeScript 固定 6.0.3：`typescript-eslint@8` 的 peer 是 `<6.1.0`，升 7 会让 `eslint` 加载即失败
 
 ## 实现约定
@@ -45,7 +45,7 @@ make dev / build / test / lint / fmt / docker / clean / smoke
 1. `gofmt -l ./cmd ./internal` 无输出
 2. `go vet ./...`
 3. `go test ./internal/...`（`cmd` 带 embed，测试范围不含 `./...`）
-4. `cd web && pnpm run check && pnpm run build && pnpm run test`（`check` = tsc + eslint；`test` 是 vitest，CI 用 `test:coverage`）
+4. `cd web && pnpm run check && pnpm run lint && pnpm run build && pnpm run test`（`check` = `svelte-kit sync` + svelte-check；`lint` = prettier --check + eslint；`test` 是 vitest，CI 用 `test:coverage`）
 5. 改过前端或 embed 后：`./scripts/build.sh && ./scripts/smoke.sh`
 6. 涉及抓取逻辑时：至少用一个真实站点跑一次「试跑」，确认命中数不为 0
 

@@ -1,22 +1,44 @@
 import js from '@eslint/js'
-import tseslint from 'typescript-eslint'
-import reactHooks from 'eslint-plugin-react-hooks'
 import prettier from 'eslint-config-prettier'
+import svelte from 'eslint-plugin-svelte'
+import { defineConfig } from 'eslint/config'
+import globals from 'globals'
+import ts from 'typescript-eslint'
 
-export default tseslint.config(
-  { ignores: ['dist', 'node_modules'] },
+export default defineConfig(
+  // 构建产物与依赖不参与检查
+  { ignores: ['dist/', 'node_modules/', '.svelte-kit/', '.svelte-check/', 'coverage/'] },
   js.configs.recommended,
-  ...tseslint.configs.recommended,
-  reactHooks.configs.flat.recommended,
+  ts.configs.recommended,
+  svelte.configs.recommended,
   prettier,
+  svelte.configs.prettier,
   {
+    languageOptions: { globals: { ...globals.browser, ...globals.node } },
     rules: {
+      // 类型由 svelte-check 负责，no-undef 在 TS 项目里会误报全局类型
+      'no-undef': 'off',
+      // 存量放宽：这两类在既有代码里成片存在，一次性改造等于重写前端。
+      // 降为 warn 保留可见性，新代码不应再引入。
       '@typescript-eslint/no-explicit-any': 'warn',
-      // rest 解构里刻意丢掉的字段用 _ 前缀（如 SourceView → Source 去掉派生字段）
+      'svelte/prefer-svelte-reactivity': 'warn',
+      // svelte-ignore 注释只服务 svelte-check 的编译器告警（state_referenced_locally：
+      // 「挂载时取初值」是这些行的本意）；eslint 解析器不复现该告警，会误判注释无用。
+      'svelte/no-unused-svelte-ignore': 'off',
+      // `_` 是「有意丢弃」的约定写法（忽略的回调参数、each 占位变量）
       '@typescript-eslint/no-unused-vars': [
         'error',
-        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true },
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' },
       ],
+    },
+  },
+  {
+    files: ['**/*.svelte', '**/*.svelte.ts', '**/*.svelte.js'],
+    languageOptions: {
+      parserOptions: {
+        extraFileExtensions: ['.svelte'],
+        parser: ts.parser,
+      },
     },
   },
 )

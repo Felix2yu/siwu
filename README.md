@@ -197,7 +197,7 @@ internal/
   store/             SQLite 与迁移
   secretbox/         通知地址的 AES-GCM 加密
   httpapi/           REST / SSE / 订阅端点
-web/                 React 前端（构建后内嵌）
+web/                 Svelte 前端（构建后内嵌）
 ```
 
 ## 许可

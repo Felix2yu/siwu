@@ -1,7 +1,6 @@
-import { useSyncExternalStore } from 'react'
 import type { LiveEvent } from './types'
 
-interface LiveState {
+export interface LiveState {
   connected: boolean
   /** 正在运行的源 id */
   running: ReadonlySet<number>
@@ -18,14 +17,15 @@ function emit(patch: Partial<LiveState>) {
   for (const fn of listeners) fn()
 }
 
-function subscribe(fn: () => void) {
+/** 订阅进程内实时状态（框架无关；Svelte 侧用 lib/live.svelte.ts 包一层 $state）。 */
+export function subscribeLive(fn: () => void): () => void {
   listeners.add(fn)
   return () => {
     listeners.delete(fn)
   }
 }
 
-function getSnapshot(): LiveState {
+export function getLive(): LiveState {
   return state
 }
 
@@ -62,8 +62,4 @@ export function startLive(onEvent?: (e: LiveEvent) => void) {
   for (const type of ['run.start', 'run.finish', 'notify.ok', 'notify.fail']) {
     es.addEventListener(type, handle as EventListener)
   }
-}
-
-export function useLive(): LiveState {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

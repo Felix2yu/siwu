@@ -6,19 +6,21 @@
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F4F6F8" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0D0F15" />
-    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="manifest" href="%sveltekit.assets%/site.webmanifest" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="司寤" />
     <meta name="format-detection" content="telephone=no" />
-    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 64x64" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.ico" sizes="16x16 32x32 64x64" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="%sveltekit.assets%/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" sizes="180x180" />
     <title>司寤 · 网页监控与订阅</title>
     <script>
       // 在样式加载前定主题，避免浅色用户看到一帧黑底
+      // （embed 测试断言这段脚本先于 bundle 引导；注意别在这里写占位符，
+      //   Kit 只替换第一次出现的占位符，写进注释会把 head 内容注入进本脚本）
       ;(() => {
         try {
           const mode = localStorage.getItem('siwu.theme') || 'system'
@@ -33,9 +35,11 @@
         }
       })()
     </script>
+    %sveltekit.head%
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <!-- display:contents 让包裹层不生成盒子，百分比高度直接落到页面根节点上；
+         id=root 是 index.css 高度链（html/body/#root）的落点，不能去掉。 -->
+    <div id="root" style="display: contents">%sveltekit.body%</div>
   </body>
 </html>

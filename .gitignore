@@ -12,6 +12,7 @@ node_modules/
 web/dist/
 web/coverage/
 web/.vite/
+web/.svelte-kit/
 
 # 内嵌产物：只保留占位文件
 internal/web/dist/*
