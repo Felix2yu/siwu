@@ -27,7 +27,8 @@ step "健康检查"
 curl -fsS --noproxy '*' "http://127.0.0.1:$PORT/api/healthz" || die "healthz 失败"
 
 step "前端外壳"
-curl -fsS --noproxy '*' "http://127.0.0.1:$PORT/" | grep -q '<div id="root">' || die "首页不是前端外壳"
+# SvelteKit 版外壳带 style 属性（display:contents 让百分比高度落到页面根节点）
+curl -fsS --noproxy '*' "http://127.0.0.1:$PORT/" | grep -q '<div id="root"' || die "首页不是前端外壳"
 
 step "接口鉴权面"
 code=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/sources")
